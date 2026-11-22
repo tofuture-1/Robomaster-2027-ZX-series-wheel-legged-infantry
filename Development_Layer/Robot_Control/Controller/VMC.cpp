@@ -177,6 +177,5 @@ void Class_VMC::VMC_Motor_tau_map()//HACK：注意方向（取负值），此前
     //DONE：2026101717xx这部分的倾倒力矩似乎不正常生效；之前雅可比矩阵部分的某项符号错了
 
     //最终关节力矩的映射
-    //XXX：leg_swing_torque正值 = 腿向后摆（顺时针）
-
+    //261122：+leg_swing_torque 则leg_swing_torque负值 = 腿向后摆（顺时针）
 }

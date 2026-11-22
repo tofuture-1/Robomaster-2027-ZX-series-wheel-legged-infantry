@@ -13,6 +13,7 @@ void Class_Board_IMU::Init(SPI_HandleTypeDef *hspi)
 
     // 原参数 R=1e7，加速度修正增益过小，三轴积分漂移；调小 R 增强重力修正：顺序为Q1，Q2，R，lambda，lpf
     IMU_QuaternionEKF_Init(1.00f, 0.001f, 20000.0f, 1.0f, 0.0f);//原52°c温控下参数
+    // IMU_QuaternionEKF_Init(10.00f, 0.001f, 50000.0f, 1.0f, 0.0f);
     // IMU_QuaternionEKF_Init(0.50f, 0.001f, 15000.0f, 1.0f, 0.0f);
     //IMU_QuaternionEKF_Init(81.5f, 0.0110f, 1295000.0f, 1.0f, 0.000f);
     INS.AccelLPF = 0.0085f;

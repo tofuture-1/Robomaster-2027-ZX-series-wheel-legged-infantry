@@ -374,13 +374,13 @@ void CLASS_ROBOT::RTOS_100ms_Calculate_Callback()
         //     Chassis.Motor_Chassis_Left.Get_Now_Current(),Foot_LQR.Get_tau_w(),
         //     BMI088.Get_Pitch(),BMI088.Get_Temp(),safe_flag);
         //HACK：注意方向（取负值），此前解算直接适用于右腿，但左腿的电机方向会有区别
-        Debug.Plot(17,Chassis.Foot_left_VMC.Get_theta1(),Chassis.Foot_left_VMC.Get_theta2(),Chassis.Foot_left_VMC.Get_phi(),
+        Debug.Plot(15,Chassis.Foot_left_VMC.Get_theta1(),Chassis.Foot_left_VMC.Get_theta2(),Chassis.Foot_LQR.Get_phi_use(),
             Chassis.Foot_left_VMC.Get_F_L(),Chassis.Foot_left_VMC.Get_L(),
-            - Chassis.Foot_left_VMC.Get_Motor_tau1(), - Chassis.Foot_left_VMC.Get_Motor_tau2(),Chassis.Foot_left_VMC.Get_L_des(),
-            Chassis.Foot_left_VMC.Get_leg_swing_torque_VMC(),
+            - Chassis.Foot_left_VMC.Get_Motor_tau1(), - Chassis.Foot_left_VMC.Get_Motor_tau2(),Chassis.Foot_right_VMC.Get_L_des(),
+            Chassis.Foot_left_VMC.Get_leg_swing_torque_LQR(),
             Chassis.Motor_Chassis_Left.Get_Now_Omega(),Chassis.Motor_Chassis_Left.Get_Now_Hub_Torque(),
             Chassis.Foot_LQR.Get_tau_w(),
-            BMI088.Get_Pitch(),BMI088.Get_Temp(),(float)Chassis.Chassis_FSM.Get_Now_Status_Serial(),Chassis.Foot_left_VMC.Get_delta_leg_rl_phi_dot(),Chassis.Foot_left_VMC.Get_leg_swing_torque_delta_fine());
+            (Chassis.Foot_LQR.Get_theta()*57.28623f),BMI088.Get_Temp(),(float)Chassis.Chassis_FSM.Get_Now_Status_Serial());
     }else
     {
         // Debug.Plot(19,Foot_right.Get_theta1(),Foot_right.Get_theta2(),Foot_right.Get_phi(),
@@ -390,13 +390,13 @@ void CLASS_ROBOT::RTOS_100ms_Calculate_Callback()
         //     Chassis.Motor_Chassis_Right.Get_Now_Omega(),Chassis.Motor_Chassis_Right.Get_Now_Hub_Torque(),
         //     Chassis.Motor_Chassis_Right.Get_Now_Current(),Foot_LQR.Get_tau_w(),
         //     BMI088.Get_Pitch(),BMI088.Get_Temp(),safe_flag);
-        Debug.Plot(17,Chassis.Foot_right_VMC.Get_theta1(),Chassis.Foot_right_VMC.Get_theta2(),Chassis.Foot_right_VMC.Get_phi(),
+        Debug.Plot(15,Chassis.Foot_right_VMC.Get_theta1(),Chassis.Foot_right_VMC.Get_theta2(),Chassis.Foot_LQR.Get_phi_use(),
             Chassis.Foot_right_VMC.Get_F_L(),Chassis.Foot_right_VMC.Get_L(),
             Chassis.Foot_right_VMC.Get_Motor_tau1(),Chassis.Foot_right_VMC.Get_Motor_tau2(),Chassis.Foot_right_VMC.Get_L_des(),
-            Chassis.Foot_right_VMC.Get_leg_swing_torque_VMC(),
+            Chassis.Foot_right_VMC.Get_leg_swing_torque_LQR(),
             Chassis.Motor_Chassis_Right.Get_Now_Omega(),Chassis.Motor_Chassis_Right.Get_Now_Hub_Torque(),
             Chassis.Foot_LQR.Get_tau_w(),
-            BMI088.Get_Pitch(),BMI088.Get_Temp(),(float)Chassis.Chassis_FSM.Get_Now_Status_Serial(),Chassis.Foot_right_VMC.Get_delta_leg_rl_phi_dot(),Chassis.Foot_right_VMC.Get_leg_swing_torque_delta_fine());//HACK:不能发送int类型,必须写成 (float)safe_flag。
+            (Chassis.Foot_LQR.Get_theta()*57.28623f),BMI088.Get_Temp(),(float)Chassis.Chassis_FSM.Get_Now_Status_Serial());//HACK:不能发送int类型,必须写成 (float)safe_flag。
 
     }//HACK:对控制周期的影响？
 
@@ -585,12 +585,15 @@ void CLASS_ROBOT::RTOS_1ms_Conmunicate_Callback() {
  */
 void CLASS_ROBOT::Chassis_Control() {
 
+
+    //传入IMU数据到Chassis类中相关数据
+    Chassis.Set_Chassis_Pitch(BMI088.Get_Pitch());
+    Chassis.Set_Chassis_Pitch_dot(BMI088.Get_Gyro_X());
+
     Chassis.Chassis_State_Update();
     //HACK：状态转移函数及车身状态更新函数
 
-//传入IMU数据到Chassis类中相关数据
-    Chassis.Set_Chassis_Pitch(BMI088.Get_Pitch());
-    Chassis.Set_Chassis_Pitch_dot(BMI088.Get_Gyro_X());
+
 
     //状态转移函数写在Class_FSM_Chassis::RTOS_Calculate_Callback()
     switch (Chassis.Chassis_FSM.Get_Now_Status_Serial())

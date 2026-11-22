@@ -170,6 +170,8 @@ protected:
 //外部读取的数据HACK:是否可以再优化逻辑?
     int8_t state_change_flag = 0;//HACK：临时用于状态机特定切换是否开启的一个标志位
 
+    uint8_t Init_flag = 0;//HACK：用于最初的起摆
+
 
 
     // 读变量

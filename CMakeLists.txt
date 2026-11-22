@@ -125,6 +125,7 @@ add_executable(${CMAKE_PROJECT_NAME}
         Development_Layer/Robot_Control/Chassis/chassis.h
         Development_Layer/Robot_Control/Controller/VMC.cpp
         Development_Layer/Robot_Control/Controller/VMC.h
+        Development_Layer/Robot_Control/Controller/WBR_K_schedule.h
 )
 
 # 强制输出 ELF 后缀，避免链接阶段误生成 Windows .exe 目标。

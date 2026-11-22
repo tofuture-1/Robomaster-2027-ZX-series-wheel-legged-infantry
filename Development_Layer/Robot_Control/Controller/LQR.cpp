@@ -14,19 +14,29 @@ void Class_LQR::LQR_Calculate()
   p += (p_dot - p_dot_fine * R_w) * D_t;//注意清0
   //HACK：此处的符号问题？貌似不需要 p_dot_fine * R_w？
 
+  Math_Constrain(&p, -0.30f,+0.30f);//里程计限幅？
 
-  Math_Constrain(&p,-0.55f,0.55f);
-//积分限幅，避免大范围积分漂移
 
-  Math_Constrain(&phi_fine, -0.34889f- 0.17444f * 0.8f,+0.34889f- 0.17444f * 0.8f);//0.34889f对应20° 0.52333f对应30°
-  phi_fine = - 0.17444f * 0.8f;
+  WBR_K_from_L(L_des_VMC, K);
+  //Math_Constrain(&phi_fine, -0.34889f- 0.17444f * 0.8f,+0.34889f- 0.17444f * 0.8f);//0.34889f对应20° 0.52333f对应30°
+
 
   // p =0.0f;
 //TODO：打滑检测
 
-//XXX:之前传入的速度方向错了！！！！！！！！！！！！
-  tau_w   = -K[0][0]*p - K[0][1]*(p_dot - p_dot_fine * R_w) - K[0][2]*(theta - theta_fine) - K[0][3]*theta_dot - K[0][4]*(phi - phi_fine) - K[0][5]*phi_dot;
-  tau_leg = -K[1][0]*p - K[1][1]*(p_dot - p_dot_fine * R_w) - K[1][2]*(theta - theta_fine) - K[1][3]*theta_dot - K[1][4]*(phi - phi_fine) - K[1][5]*phi_dot;
+  //TODO：HACK:注意数据更新的延迟？
+//HACK:之前传入的速度方向错了！！！！！！！！！！！！
+  //HACK:注意当前phi部分需要转换为世界坐标系？注意转换是否正确
+  // 状态量预处理，K矩阵计算统一使用 *_use 变量
+  p_use = p;
+  p_dot_use = (p_dot - p_dot_fine * R_w);
+  theta_use = (theta - theta_fine);
+  theta_dot_use = theta_dot;
+  phi_use = (phi - ( theta - theta_fine) - phi_fine);
+  phi_dot_use = (phi_dot - theta_dot);
+
+  tau_w   = -K[0][0]*p_use - K[0][1]*p_dot_use - K[0][2]*theta_use - K[0][3]*theta_dot_use - K[0][4]*phi_use - K[0][5]*phi_dot_use;
+  tau_leg = -K[1][0]*p_use - K[1][1]*p_dot_use - K[1][2]*theta_use - K[1][3]*theta_dot_use - K[1][4]*phi_use - K[1][5]*phi_dot_use;
 //状态量单位全部按 SI 单位定义
 
   Math_Constrain(&tau_w,-3.5f,3.5f);

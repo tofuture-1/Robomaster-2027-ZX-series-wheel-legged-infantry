@@ -7,7 +7,7 @@
 
 #include <math.h>
 
-
+#define ld 0.17f //初始化中的目标腿长
 #define l1 0.21f //单位：米
 
 #define l2 0.25f
@@ -26,7 +26,7 @@ public:
 
 
 
-    void Init(float i_L_des = 0.25f,float i_K_L = 650.0f,float i_D_L = 150.5f,
+    void Init(float i_L_des = ld,float i_K_L = 550.0f,float i_D_L = 150.5f,
         float i_G_Fine = 85.0f,
         float i_K_pe = 80.0f,float i_D_pe = 5.0f,
         Enum_Foot_Control_Mode Control_mode= LQR_Mode,float i_K_p_VMC = 80.0f,float i_D_p_VMC = 5.0f);//此处值基于纯17.8kg底盘进行初始化
@@ -90,8 +90,8 @@ public:
 
 
     //须初始化项//
-    //腿长虚拟力计算
-    float L_des = 0.25f;//目标腿长,单位是米 最短时为0.105m，最长时0.33m左右
+    //腿长虚拟力计算（HACK：注意在初始化处改）
+    float L_des = 0.27f;//目标腿长,单位是米 最短时为0.105m，最长时0.33m左右
     float K_L = 650.0f;//弹簧项
     float D_L = 150.5f;//阻尼项
     float G_Fine = 85.0f;//重力前馈TODO：是否需要考虑再不同倾角下的力矩输出？HACK：可以暂时直接利用cos映射一下分量XXX：注意做离地检测防止离地时堵转
