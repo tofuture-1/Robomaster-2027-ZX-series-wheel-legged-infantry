@@ -4,7 +4,7 @@
 
 #include "chassis.h"
 
-#define phi_relative_limit 0.348f //进入自救和LQR常规的相对摆角分界 0.1744f对应10°
+#define phi_relative_limit 0.52333f //进入自救和LQR常规的相对摆角分界 0.1744f对应10° 0.78498f对应45° 0.52333f对应30°
 
 /**
  * @brief TIM定时器中断计算回调函数, 计算周期取决于电机反馈周期
@@ -294,9 +294,29 @@ void Class_Chassis::NORMAL_LQR_BALANCE_Control()
             // Motor_Chassis_Left.Set_Hub_Torque( - (Math_Int_To_Float(FS_I6X.Get_Ibus_msg(1),1000,2000,-10.0f,+10.0f) + Math_Int_To_Float(FS_I6X.Get_Ibus_msg(0),1000,2000,-10.0f,+10.0f)) );
             // Motor_Chassis_Right.Set_Hub_Torque( Math_Int_To_Float(FS_I6X.Get_Ibus_msg(1),1000,2000,-10.0f,+10.0f) - Math_Int_To_Float(FS_I6X.Get_Ibus_msg(0),1000,2000,-10.0f,+10.0f) );
 
-    Foot_left_VMC.Set_L_des(Math_Int_To_Float(FS_I6X.Get_Ibus_msg(2),1000,2000,0.12f,0.33f));
-    Foot_right_VMC.Set_L_des(Math_Int_To_Float(FS_I6X.Get_Ibus_msg(2),1000,2000,0.12f,0.33f));
-    Foot_LQR.Set_L_des_VMC(Math_Int_To_Float(FS_I6X.Get_Ibus_msg(2),1000,2000,0.12f,0.33f));//HACK：与roll轴控制时的解耦
+    Chassis_Hight_des = Math_Int_To_Float(FS_I6X.Get_Ibus_msg(2),1000,2000,0.12f,0.33f);
+
+    if ( fabs(0-Roll)>0.01744f)//HACK：大约1°死区
+    {
+        Roll_fine = Roll_fine_kp * (0-Roll) - Roll_fine_kd * Roll_dot;//稳定在0度,roll轴的PD补偿
+    }else
+    {
+        Roll_fine = 0.0f;
+    }//死区设置
+
+    //HACK：安全限幅
+    Chassis_Hight_des_left = Chassis_Hight_des + Roll_fine;
+    Chassis_Hight_des_right = Chassis_Hight_des - Roll_fine;
+    Math_Constrain(&Chassis_Hight_des_left,0.12f,0.33f);
+    Math_Constrain(&Chassis_Hight_des_right,0.12f,0.33f);
+
+    Foot_left_VMC.Set_L_des(Chassis_Hight_des_left);
+    Foot_right_VMC.Set_L_des(Chassis_Hight_des_right);
+    Foot_LQR.Set_L_des_VMC(Chassis_Hight_des);//HACK：与roll轴控制时的解耦
+
+
+
+
 
             Motor_Chassis_Left.Set_Hub_Torque_fine( - (+ Math_Int_To_Float(FS_I6X.Get_Ibus_msg(0),1000,2000,-1.0f,+1.0f)) );
             Motor_Chassis_Right.Set_Hub_Torque_fine(  - Math_Int_To_Float(FS_I6X.Get_Ibus_msg(0),1000,2000,-1.0f,+1.0f) );
@@ -403,6 +423,54 @@ void Class_Chassis::OFF_GROUND_Control()
 {
 
 }
+void Class_Chassis::UP_STAIRS_Control()
+{
+
+    if (Foot_left_VMC.Get_phi() >= -0.7f && Foot_right_VMC.Get_phi() >= 0.7f)
+    {
+
+        Foot_left_VMC.Set_phi_des_VMC_Mode(-0.9f);
+        Foot_right_VMC.Set_phi_des_VMC_Mode(-0.9f);
+    }else
+    {
+        Foot_left_VMC.Set_phi_des_VMC_Mode(0.0f);
+        Foot_right_VMC.Set_phi_des_VMC_Mode(0.0f);
+
+        if (Chassis_FSM.Status[Chassis_FSM.Get_Now_Status_Serial()].Count_Time > 2000)
+        {
+            Foot_right_VMC.Init();
+            Foot_left_VMC.Init();//HACK：重置参数
+            Chassis_FSM.Set_Status(Chassis_STATE_NORMAL_LQR_BALANCE);//HACK:优化调用逻辑
+        }
+    }
+
+
+    //HACK:要记得调用后续这部分发送
+    //3508的关断
+    Motor_Chassis_Left.Set_Hub_Torque( 0 );//HACK：此处的速度方向分配方式可以优化
+    Motor_Chassis_Right.Set_Hub_Torque( 0);
+
+    Motor_Chassis_Left.RTOS_Calculate_Callback();//HACK:滤波器的更新在此，位于 LQR 之后，导致天然晚一个周期？？
+    Motor_Chassis_Right.RTOS_Calculate_Callback();//HACK：debug用，后续封装进入RTOS_1ms_Calculate_Callback()
+
+
+
+    M8009p_1.Set_Control_Torque(Foot_right_VMC.Get_Motor_tau1());
+    M8009p_2.Set_Control_Torque(Foot_right_VMC.Get_Motor_tau2());
+
+    M8009p_3.Set_Control_Torque( - Foot_left_VMC.Get_Motor_tau1());
+    M8009p_4.Set_Control_Torque( - Foot_left_VMC.Get_Motor_tau2());
+
+
+
+    M8009p_1.RTOS_Send_Callback();
+    M8009p_2.RTOS_Send_Callback();
+
+    M8009p_3.RTOS_Send_Callback();
+    M8009p_4.RTOS_Send_Callback();
+
+
+}
 
 
 void Class_Chassis::Chassis_State_Update()
@@ -440,8 +508,8 @@ void Class_Chassis::Chassis_State_Update()
 
     Foot_LQR.Set_phi_dot( (Foot_left_VMC.Get_phi_dot() + Foot_right_VMC.Get_phi_dot() ) * 0.5f ) ;
     Foot_LQR.Set_phi( ( Foot_left_VMC.Get_phi() + Foot_right_VMC.Get_phi() ) *0.5f );//对称处理，状态平均
-    Foot_LQR.Set_wheel_speed( 0.5f * ( Motor_Chassis_Right.Get_Now_Omega() - Motor_Chassis_Left.Get_Now_Omega() ) );
-    // Foot_LQR.Set_wheel_speed( 0.5f * ( Motor_Chassis_Right.Get_Now_Filter_Omega() - Motor_Chassis_Left.Get_Now_Filter_Omega() ) );
+    //Foot_LQR.Set_wheel_speed( 0.5f * ( Motor_Chassis_Right.Get_Now_Omega() - Motor_Chassis_Left.Get_Now_Omega() ) );
+    Foot_LQR.Set_wheel_speed( 0.5f * ( Motor_Chassis_Right.Get_Now_Filter_Omega() - Motor_Chassis_Left.Get_Now_Filter_Omega() ) );//卡尔曼滤波后的
     //HACK：3508默认正方向为电机输出轴的逆时针方向
     //DONE：之前传入的速度方向错了导致一直在发散(............?)
     //HACK：注意滤波器的更新在下面的RTOS_Calculate_Callback中，会晚一个周期，TODO：考虑解耦？
@@ -473,7 +541,7 @@ void Class_Chassis::Chassis_State_Update()
 
 
     //HACK：临时debug用，超出LQR可控范围检测（暂时先检测腿部摆角）
-    if ( fabs(Foot_left_VMC.Get_phi()) > phi_relative_limit || fabs(Foot_right_VMC.Get_phi()) > phi_relative_limit  )//HACK：相对摆角偏离0位超过x rad时进入，注意不要留出死区|| (fabs(Pitch-180.0f)>25.0f)
+    if ( fabs(Foot_left_VMC.Get_phi()) > phi_relative_limit || fabs(Foot_right_VMC.Get_phi()) > phi_relative_limit || fabs(Foot_LQR.Get_theta()*57.28623f) > 15.0f )//HACK：相对摆角偏离0位超过x rad时进入，注意不要留出死区|| (fabs(Pitch-180.0f)>25.0f)
     {
         if (Chassis_FSM.Get_Now_Status_Serial() != Chassis_STATE_IDLE && state_change_flag != 1
             && (fabs(Foot_left_VMC.Get_phi()) > 0.98498f || fabs(Foot_right_VMC.Get_phi()) > 0.98498f ))//超出角度限制且不启动自动切换状态机state_change_flag == 1时，恒进入
@@ -491,7 +559,7 @@ void Class_Chassis::Chassis_State_Update()
             Foot_left_VMC.Init(0.12f,130.0f,30.0f,-13.0f,10.0f,2.0f,VMC_Mode,15.15f,2.15f);
 
         }
-    }else if (Chassis_FSM.Get_Now_Status_Serial() != Chassis_STATE_NORMAL_LQR_BALANCE &&
+    }else if (Chassis_FSM.Get_Now_Status_Serial() != Chassis_STATE_NORMAL_LQR_BALANCE && Chassis_FSM.Get_Now_Status_Serial() != Chassis_STATE_UP_STAIRS &&
             fabs(Foot_left_VMC.Get_phi()) < phi_relative_limit && fabs(Foot_right_VMC.Get_phi()) < phi_relative_limit)//0.52333对应30° 0.1744444对应10° 0.78498f对应45°
         {//HACK:实际在未起摆时疑似超过0.44fLQR就无法正常接管，会一直往一个方向冲
 
@@ -513,6 +581,21 @@ void Class_Chassis::Chassis_State_Update()
             }
 
         }
+
+
+    //HACK:优化状态机转移逻辑
+    if (fabs(Foot_LQR.Get_tau_leg() * 0.5f) > 3.5f && Foot_LQR.Get_phi_use() < -0.30f && fabs(Foot_LQR.Get_p_dot()) < 10.0f
+        && Chassis_FSM.Get_Now_Status_Serial() != Chassis_STATE_UP_STAIRS && state_change_flag == 1)
+    {
+        // //HACK:需要先清空一下所有状态
+        // IDLE_Control();//HACK:解耦
+
+        Chassis_FSM.Set_Status(Chassis_STATE_UP_STAIRS);//
+
+        //HACK:相关参数初始化
+        Foot_right_VMC.Init(0.13f,130.0f,30.0f,-33.0f,10.0f,2.0f,VMC_Mode,25.15f,2.15f);
+        Foot_left_VMC.Init(0.13f,130.0f,30.0f,-33.0f,10.0f,2.0f,VMC_Mode,25.15f,2.15f);
+    }//上台阶状态机
 
     if (Init_flag == 0  && state_change_flag == 1)
     {

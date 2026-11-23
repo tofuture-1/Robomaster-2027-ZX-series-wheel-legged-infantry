@@ -21,6 +21,7 @@ enum Enum_FSM_Chassis
     Chassis_STATE_NORMAL_LQR_BALANCE,
     Chassis_STATE_JUMPING,
     Chassis_STATE_OFF_GROUND,
+    Chassis_STATE_UP_STAIRS,
 
 };
 
@@ -132,16 +133,13 @@ public:
     void Init();
 
 
-    inline float Get_Chassis_Omega();
 
 
-    inline void Set_Chassis_Omega(float __Chassis_Omega_Left,float __Chassis_Omega_Right);
-
-    inline void Set_Banclance_Kp(float __Kp);
-    inline void Set_Banclance_Kd(float __Kd);
+    //外部数据传入用
     void Set_Chassis_Pitch(float __Pitch){Pitch = __Pitch;};
     void Set_Chassis_Pitch_dot(float __Pitch_dot){ Pitch_dot= __Pitch_dot;};
-
+    void Set_Chassis_Roll(float __Roll){Roll = __Roll * 0.017444f;};//将传入数据转换成弧度
+    void Set_Chassis_Roll_dot(float __Roll_dot){Roll_dot= -__Roll_dot;};//HACK：注意传入时因为Pitch轴倒置，此项需与Roll角度向符号相反
 
     //不同状态下的控制函数
     void IDLE_Control();
@@ -149,6 +147,7 @@ public:
     void NORMAL_LQR_BALANCE_Control();
     void JUMPING_Control();
     void OFF_GROUND_Control();
+    void UP_STAIRS_Control();
 
     void Chassis_State_Update();//HACK：临时用于处理FSM状态转移
 
@@ -163,12 +162,25 @@ protected:
     Enum_FSM_Chassis Chassis_State = Chassis_STATE_IDLE;
     // 常量
 
+    float Chassis_Widght = 0.42f;//车体两轮间宽度，单位：米
 
     // 内部变量
-    float Pitch = 0.0f;//Pitch轴角度,预期单位为度°
-    float Pitch_dot = 0.0f;//Pitch轴角度,预期单位为弧度rad
+    float Pitch = 0.0f;//Pitch轴角度,此处预期单位为度°，之后进入LQR前换算为rad，预期前倾（电池架下沉）角度增加
+    float Pitch_dot = 0.0f;//Pitch轴角速度度,此处预期单位为弧度rad
+    float Roll = 0.0f;//Roll轴角度,此处预期单位为rad，预期右倾角度增加
+    float Roll_dot = 0.0f;//Roll轴角速度,此处预期单位为rad，注意传入时因为Pitch轴倒置，此项与Roll角度向符号相反
+
 //外部读取的数据HACK:是否可以再优化逻辑?
     int8_t state_change_flag = 0;//HACK：临时用于状态机特定切换是否开启的一个标志位
+
+
+    float Chassis_Hight_des = 0.12f;
+    float Chassis_Hight_des_right = 0.12f;
+    float Chassis_Hight_des_left = 0.12f;
+
+    float Roll_fine = 0.0f;//用于Roll轴的角度腿部补偿
+    float Roll_fine_kp = 0.3f;//Roll轴补偿的P项
+    float Roll_fine_kd = 0.1f;//Roll轴补偿的D项
 
     uint8_t Init_flag = 0;//HACK：用于最初的起摆
 
@@ -210,17 +222,9 @@ protected:
     void Output();
 };
 
-inline float Class_Chassis::Get_Chassis_Omega(){return Chassis_Omega_Left;}
 
 
-inline void Class_Chassis::Set_Chassis_Omega(float __Chassis_Omega_Left,float __Chassis_Omega_Right)
-{
-    Chassis_Omega_Left = __Chassis_Omega_Left;
-    Chassis_Omega_Right = __Chassis_Omega_Right;
-}
 
-inline void Class_Chassis::Set_Banclance_Kp(float __Kp){Banlance_Kp = __Kp;}
-inline void Class_Chassis::Set_Banclance_Kd(float __Kd){Banlance_Kd = __Kd;}
 
 
 #endif //H7_BOARD_CHASSIS_H

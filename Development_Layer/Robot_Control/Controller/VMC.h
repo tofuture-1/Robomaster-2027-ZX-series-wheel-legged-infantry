@@ -27,7 +27,7 @@ public:
 
 
     void Init(float i_L_des = ld,float i_K_L = 550.0f,float i_D_L = 150.5f,
-        float i_G_Fine = 85.0f,
+        float i_G_Fine = 90.0f,
         float i_K_pe = 80.0f,float i_D_pe = 5.0f,
         Enum_Foot_Control_Mode Control_mode= LQR_Mode,float i_K_p_VMC = 80.0f,float i_D_p_VMC = 5.0f);//此处值基于纯17.8kg底盘进行初始化
 
@@ -100,6 +100,7 @@ public:
     float D_pe = 5.0f;
     //两腿差角补偿KD项
 
+    //纯VMC控制时的摆腿力矩PD
     float K_p_VMC = 80.0f;
     float D_p_VMC = 5.0f;
     Enum_Foot_Control_Mode Foot_Control_Mode = LQR_Mode;

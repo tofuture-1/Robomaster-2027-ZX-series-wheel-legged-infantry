@@ -14,7 +14,7 @@ void Class_LQR::LQR_Calculate()
   p += (p_dot - p_dot_fine * R_w) * D_t;//注意清0
   //HACK：此处的符号问题？貌似不需要 p_dot_fine * R_w？
 
-  Math_Constrain(&p, -0.30f,+0.30f);//里程计限幅？
+  //Math_Constrain(&p, -0.30f,+0.30f);//里程计限幅？
 
 
   WBR_K_from_L(L_des_VMC, K);

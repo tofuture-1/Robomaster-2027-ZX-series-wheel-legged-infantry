@@ -22,7 +22,7 @@ public:
 
   void Set_theta(float theta_Pitch){theta =  - (theta_Pitch-180.0f) * 0.0174532f;};//3.1415926f/180.0f = 0.0174532f换算成弧度//HACK：角度对重心的补偿在K计算输出处实现了
   //此处注意传入数据的增减方向，//车身俯仰角：目前预期数据为IMU后倾时Pitch角减小，前倾（电池架下沉）增大
-  void Set_theta_dot(float theta_Pitch_dot){theta_dot = - theta_Pitch_dot;};
+  void Set_theta_dot(float theta_Pitch_dot){theta_dot = - theta_Pitch_dot;};//注意因为开发板倒装
 
   void Set_phi(float leg_phi){phi = leg_phi;}//HACK：注意补偿值方向，另外回位情况与QR矩阵权重有关，补偿-7.5度：此处+ 0.087222f*1.5
   void Set_phi_dot(float leg_phi_dot){phi_dot = leg_phi_dot;}
@@ -32,6 +32,7 @@ public:
   void Set_L_des_VMC(float L_des){L_des_VMC = L_des;}
 
   float Get_theta(){return theta;}
+  float Get_p_dot(){return p_dot;}
   float Get_phi_use(){return phi_use;}
 
   float Get_tau_w(){return tau_w;};
@@ -53,7 +54,7 @@ protected:
 
   // float theta_fine = 0.8f * 0.0174532f;//Pitch倾角对重心的补偿，-x * 0.0174532f表示向后倾x°为目标值,此项结合K矩阵中乘的符号决定
   float theta_fine = 0.0f;
-  float phi_fine = - 0.17444f * 0.55f;//利用倾角差值做摆角补偿，-x表示向后摆x rad（TODO：待验证？？？）,此项结合K矩阵中乘的符号决定
+  float phi_fine = - 0.17444f * 0.5f;//利用倾角差值做摆角补偿，-x表示向后摆x rad（TODO：待验证？？？）,此项结合K矩阵中乘的符号决定
   float p_dot_fine = 0.0f;
 
 
