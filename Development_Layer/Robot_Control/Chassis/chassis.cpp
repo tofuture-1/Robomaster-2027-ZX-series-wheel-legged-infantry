@@ -583,19 +583,22 @@ void Class_Chassis::Chassis_State_Update()
         }
 
 
-    //HACK:优化状态机转移逻辑
-    if (fabs(Foot_LQR.Get_tau_leg() * 0.5f) > 3.5f && Foot_LQR.Get_phi_use() < -0.30f && fabs(Foot_LQR.Get_p_dot()) < 10.0f
-        && Chassis_FSM.Get_Now_Status_Serial() != Chassis_STATE_UP_STAIRS && state_change_flag == 1)
-    {
-        // //HACK:需要先清空一下所有状态
-        // IDLE_Control();//HACK:解耦
+    // //HACK:优化状态机转移逻辑
+    // if (fabs(Foot_LQR.Get_tau_leg() * 0.5f) > 3.5f && Foot_LQR.Get_phi_use() < -0.30f && fabs(Foot_LQR.Get_p_dot()) < 10.0f
+    //     && Chassis_FSM.Get_Now_Status_Serial() != Chassis_STATE_UP_STAIRS && state_change_flag == 1)
+    // {
+    //     // //HACK:需要先清空一下所有状态
+    //     // IDLE_Control();//HACK:解耦
+    //
+    //     Chassis_FSM.Set_Status(Chassis_STATE_UP_STAIRS);//
+    //
+    //     //HACK:相关参数初始化
+    //     Foot_right_VMC.Init(0.13f,130.0f,30.0f,-33.0f,10.0f,2.0f,VMC_Mode,25.15f,2.15f);
+    //     Foot_left_VMC.Init(0.13f,130.0f,30.0f,-33.0f,10.0f,2.0f,VMC_Mode,25.15f,2.15f);
+    // }//上台阶状态机
 
-        Chassis_FSM.Set_Status(Chassis_STATE_UP_STAIRS);//
 
-        //HACK:相关参数初始化
-        Foot_right_VMC.Init(0.13f,130.0f,30.0f,-33.0f,10.0f,2.0f,VMC_Mode,25.15f,2.15f);
-        Foot_left_VMC.Init(0.13f,130.0f,30.0f,-33.0f,10.0f,2.0f,VMC_Mode,25.15f,2.15f);
-    }//上台阶状态机
+
 
     if (Init_flag == 0  && state_change_flag == 1)
     {
