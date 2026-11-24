@@ -166,11 +166,11 @@ void Class_VMC::VMC_Motor_tau_map()//HACK：注意方向（取负值），此前
     }
 
 
-    if (leg_swing_torque_LQR > 30.0f)leg_swing_torque_LQR = 30.0f;
-    if (leg_swing_torque_LQR < -30.0f)leg_swing_torque_LQR = -30.0f;//HACK:限幅在LQR中就做？暂时保留这一层
+    if (leg_swing_torque_LQR > 35.0f)leg_swing_torque_LQR = 35.0f;
+    if (leg_swing_torque_LQR < -35.0f)leg_swing_torque_LQR = -35.0f;//HACK:限幅在LQR中就做？暂时保留这一层
 
     if (F_L > 400.0f)F_L = 400.0f;
-    if (F_L < -400.0f)F_L = -400.0f;//HACK:限幅在LQR中就做？暂时保留这一层
+    if (F_L < -400.0f)F_L = -400.0f;
 
     tau_1 = Jacobian_Matrix[0][0] * F_L + Jacobian_Matrix[1][0] * (leg_swing_torque_LQR + leg_swing_torque_VMC + leg_swing_torque_delta_fine);
     tau_2 = Jacobian_Matrix[0][1] * F_L + Jacobian_Matrix[1][1] * (leg_swing_torque_LQR + leg_swing_torque_VMC + leg_swing_torque_delta_fine);

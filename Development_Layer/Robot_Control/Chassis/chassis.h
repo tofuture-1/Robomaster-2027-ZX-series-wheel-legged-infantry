@@ -25,7 +25,7 @@ enum Enum_FSM_Chassis
     Chassis_STATE_OFF_GROUND,
     Chassis_STATE_UP_STAIRS,
 
-};
+};//添加新状态记得在初始化中新增
 
 /**
  * @brief Specialized, 轮毂电机, 加了滤波器
@@ -192,7 +192,7 @@ protected:
     float Yaw_des = 0.0f;
     float Yaw_dot_des = 0.0f;
     float Yaw_dot_fine = 0.0f;
-    float Yaw_dot_fine_kp = 0.7f;//Yaw轴补偿的P项
+    float Yaw_dot_fine_kp = 0.8f;//Yaw轴补偿的P项
     float Yaw_dot_fine_kd = 0.15f;//Yaw轴补偿的D项，HACK：但是目前获取不到角加速度
 
 //外部读取的数据HACK:是否可以再优化逻辑?
@@ -205,8 +205,8 @@ protected:
 
     //Roll轴PD补偿相关
     float Roll_fine = 0.0f;//用于Roll轴的角度腿部长度补偿
-    float Roll_fine_kp = 0.55f;//Roll轴补偿的P项
-    float Roll_fine_kd = 0.25f;//Roll轴补偿的D项
+    float Roll_fine_kp = 0.65f;//Roll轴补偿的P项
+    float Roll_fine_kd = 0.15f;//Roll轴补偿的D项
 
     uint8_t Init_flag = 0;//HACK：用于最初的起摆
 

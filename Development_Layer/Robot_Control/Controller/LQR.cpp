@@ -49,9 +49,9 @@ void Class_LQR::LQR_Calculate()
   tau_leg = -K[1][0]*p_use - K[1][1]*p_dot_use - K[1][2]*theta_use - K[1][3]*theta_dot_use - K[1][4]*phi_use - K[1][5]*phi_dot_use;
 //状态量单位全部按 SI 单位定义
 
-  //HACK：实际输出上限不一定到3.5
-  Math_Constrain(&tau_w,-3.5f,3.5f);
-  Math_Constrain(&tau_leg,-30.0f,30.0f);
+  //HACK：3.5f左右是单轮的限制，双轮实际应该有6-7
+  Math_Constrain(&tau_w,-7.0f,7.0f);
+  Math_Constrain(&tau_leg,-35.0f,35.0f);
   //HACK限幅在这里统一做？
 
 }

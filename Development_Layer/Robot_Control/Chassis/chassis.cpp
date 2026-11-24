@@ -147,7 +147,7 @@ void Class_Chassis::Init()//HACK：本chassis.cpp貌似跟rbt_class中的chassis
 
 
     //状态机初始化
-    Chassis_FSM.Init(5,Chassis_STATE_IDLE);
+    Chassis_FSM.Init(6,Chassis_STATE_IDLE);
 
     //HACK:是否在这部分直接初始化？
     Foot_right_VMC.Init();
@@ -318,12 +318,12 @@ void Class_Chassis::NORMAL_LQR_BALANCE_Control()
     Foot_LQR.Set_L_des_VMC(Chassis_Hight_des);//HACK：与roll轴控制时的解耦
 
 
-    Yaw_dot_des = Math_Int_To_Float(FS_I6X.Get_Ibus_msg(0),1000,2000,+4.0f,-4.0f);
+    Yaw_dot_des = Math_Int_To_Float(FS_I6X.Get_Ibus_msg(0),1000,2000,+8.0f,-8.0f);//HACK：达不到这个目标值？
     //左转Yaw角度正增长
 
     Yaw_dot_fine =  Yaw_dot_fine_kp * (Yaw_dot_des - Yaw_dot);//HACK:纯P补偿
 
-Math_Constrain(&Yaw_dot_fine,-1.5f,1.5f);//输出限幅
+Math_Constrain(&Yaw_dot_fine,-2.5f,2.5f);//输出限幅
     if (fabs(Motor_Chassis_Left.Get_Now_Filter_Omega()) >30.0f || fabs(Motor_Chassis_Right.Get_Now_Filter_Omega()) >30.0f)
     {
         Yaw_dot_fine = 0.0f;
@@ -335,7 +335,7 @@ Math_Constrain(&Yaw_dot_fine,-1.5f,1.5f);//输出限幅
             Motor_Chassis_Right.Set_Hub_Torque_fine(  + Yaw_dot_fine );
 
 
-            Foot_LQR.Set_p_dot_des(Math_Int_To_Float(FS_I6X.Get_Ibus_msg(1),1000,2000,-1.5f,+1.5f));//此处输入线速度速m/s
+            Foot_LQR.Set_p_dot_des(Math_Int_To_Float(FS_I6X.Get_Ibus_msg(1),1000,2000,-2.0f,+2.0f));//此处输入线速度速m/s
 
             // //HACK:摩擦前馈？
             // //HACK:速度限制？
@@ -574,8 +574,8 @@ void Class_Chassis::Chassis_State_Update()
             Chassis_FSM.Set_Status(Chassis_STATE_SELF_RESCUE);//进入自救，自带对3508的关断
 
             //HACK:相关参数初始化
-            Foot_right_VMC.Init(0.12f,130.0f,30.0f,-13.0f,10.0f,2.0f,VMC_Mode,15.15f,2.15f);
-            Foot_left_VMC.Init(0.12f,130.0f,30.0f,-13.0f,10.0f,2.0f,VMC_Mode,15.15f,2.15f);
+            Foot_right_VMC.Init(0.12f,130.0f,30.0f,-23.0f,10.0f,2.0f,VMC_Mode,15.15f,2.15f);
+            Foot_left_VMC.Init(0.12f,130.0f,30.0f,-23.0f,10.0f,2.0f,VMC_Mode,15.15f,2.15f);
 
         }
     }else if (Chassis_FSM.Get_Now_Status_Serial() != Chassis_STATE_NORMAL_LQR_BALANCE && Chassis_FSM.Get_Now_Status_Serial() != Chassis_STATE_UP_STAIRS &&
@@ -625,8 +625,8 @@ void Class_Chassis::Chassis_State_Update()
 
         Chassis_FSM.Set_Status(Chassis_STATE_SELF_RESCUE);//进入自救
         //HACK:相关参数初始化
-        Foot_right_VMC.Init(0.12f,130.0f,30.0f,-13.0f,10.0f,2.0f,VMC_Mode,25.15f,3.15f);
-        Foot_left_VMC.Init(0.12f,130.0f,30.0f,-13.0f,10.0f,2.0f,VMC_Mode,25.15f,3.15f);
+        Foot_right_VMC.Init(0.12f,130.0f,30.0f,-16.0f,10.0f,2.0f,VMC_Mode,25.15f,3.15f);
+        Foot_left_VMC.Init(0.12f,130.0f,30.0f,-16.0f,10.0f,2.0f,VMC_Mode,25.15f,3.15f);
 
         if (fabs(Foot_left_VMC.Get_phi()) < 0.17444f && fabs(Foot_right_VMC.Get_phi()) < 0.17444f)
         {
