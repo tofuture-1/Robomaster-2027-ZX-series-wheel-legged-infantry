@@ -6,7 +6,7 @@
 #define C_BOARD_LQR_H
 
 #include "WBR_K_schedule.h"
-#define R_w 0.058f
+#define R_w 0.058f //轮半径
 #include "drv_math.h"
 
 class Class_LQR
@@ -18,7 +18,7 @@ public:
 
 //HACK：单位归一化的问题
   void Set_wheel_S(float wheel_S){p = wheel_S;};//HACK:临时清0用
-  void Set_wheel_speed(float wheel_speed){p_dot = wheel_speed * R_w;};//HACK:临时用轮速换算车速
+  void Set_wheel_speed(float wheel_speed){p_dot = wheel_speed * R_w;};//HACK:临时用轮速Rad/s(底层读取时RPM-rad/s换算过了)换算车速m/s
 
   void Set_theta(float theta_Pitch){theta =  - (theta_Pitch-180.0f) * 0.0174532f;};//3.1415926f/180.0f = 0.0174532f换算成弧度//HACK：角度对重心的补偿在K计算输出处实现了
   //此处注意传入数据的增减方向，//车身俯仰角：目前预期数据为IMU后倾时Pitch角减小，前倾（电池架下沉）增大
@@ -27,9 +27,12 @@ public:
   void Set_phi(float leg_phi){phi = leg_phi;}//HACK：注意补偿值方向，另外回位情况与QR矩阵权重有关，补偿-7.5度：此处+ 0.087222f*1.5
   void Set_phi_dot(float leg_phi_dot){phi_dot = leg_phi_dot;}
 
-  void Set_p_dot_fine(float p_dot_f){p_dot_fine = p_dot_f;}//设置前后速度补偿;
+  void Set_p_dot_des(float p_dot_f){p_dot_des = p_dot_f;}//设置前后速度补偿,用于目标速度追踪;
 
   void Set_L_des_VMC(float L_des){L_des_VMC = L_des;}
+
+
+
 
   float Get_theta(){return theta;}
   float Get_p_dot(){return p_dot;}
@@ -52,10 +55,13 @@ protected:
   float phi_dot=0;//腿等效角速度（预期逆时针为正增长）
   float D_t = 0.001f;//p整车水平位置积分的计算周期HACK：此部分应该参考PID.cpp中的Init进行初始化
 
+
+
+
   // float theta_fine = 0.8f * 0.0174532f;//Pitch倾角对重心的补偿，-x * 0.0174532f表示向后倾x°为目标值,此项结合K矩阵中乘的符号决定
   float theta_fine = 0.0f;
-  float phi_fine = - 0.17444f * 0.5f;//利用倾角差值做摆角补偿，-x表示向后摆x rad（TODO：待验证？？？）,此项结合K矩阵中乘的符号决定
-  float p_dot_fine = 0.0f;
+  float phi_fine = - 0.17444f * 0.70f;//利用倾角差值做摆角补偿，-x表示向后摆x rad（TODO：待验证？？？）,此项结合K矩阵中乘的符号决定，HACK：同时此项需要与起摆归位时的目标摆角统一
+  float p_dot_des = 0.0f;//目标速度，预期单位为m/s
 
 
   //换算成实际K中使用的数值，注意需要在之后持续赋值才能更新

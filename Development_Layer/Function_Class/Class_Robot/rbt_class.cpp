@@ -378,10 +378,10 @@ void CLASS_ROBOT::RTOS_100ms_Calculate_Callback()
             Chassis.Foot_left_VMC.Get_F_L(),Chassis.Foot_left_VMC.Get_L(),
             - Chassis.Foot_left_VMC.Get_Motor_tau1(), - Chassis.Foot_left_VMC.Get_Motor_tau2(),Chassis.Foot_right_VMC.Get_L_des(),
             Chassis.Foot_left_VMC.Get_leg_swing_torque_LQR(),
-            Chassis.Motor_Chassis_Left.Get_Now_Omega(),Chassis.Motor_Chassis_Left.Get_Now_Hub_Torque(),
+            Chassis.Motor_Chassis_Left.Get_Now_Filter_Omega(),Chassis.Motor_Chassis_Left.Get_Now_Hub_Torque(),
             Chassis.Foot_LQR.Get_tau_w(),
             (Chassis.Foot_LQR.Get_theta()*57.28623f),BMI088.Get_Temp(),(float)Chassis.Chassis_FSM.Get_Now_Status_Serial()
-            ,BMI088.Get_Roll(),BMI088.Get_Gyro_Y()*57.28623f,BMI088.Get_Gyro_X()*57.28623f);//HACK:注意速度如果使用滤波后的，此处也需要调整
+            ,BMI088.Get_Roll(),BMI088.Get_Yaw(),BMI088.Get_Gyro_Z()*57.28623f);//HACK:注意速度如果使用滤波后的，此处也需要调整
     }else
     {
         // Debug.Plot(19,Foot_right.Get_theta1(),Foot_right.Get_theta2(),Foot_right.Get_phi(),
@@ -395,10 +395,10 @@ void CLASS_ROBOT::RTOS_100ms_Calculate_Callback()
             Chassis.Foot_right_VMC.Get_F_L(),Chassis.Foot_right_VMC.Get_L(),
             Chassis.Foot_right_VMC.Get_Motor_tau1(),Chassis.Foot_right_VMC.Get_Motor_tau2(),Chassis.Foot_right_VMC.Get_L_des(),
             Chassis.Foot_right_VMC.Get_leg_swing_torque_LQR(),
-            Chassis.Motor_Chassis_Right.Get_Now_Omega(),Chassis.Motor_Chassis_Right.Get_Now_Hub_Torque(),
+            Chassis.Motor_Chassis_Right.Get_Now_Filter_Omega(),Chassis.Motor_Chassis_Right.Get_Now_Hub_Torque(),
             Chassis.Foot_LQR.Get_tau_w(),
             (Chassis.Foot_LQR.Get_theta()*57.28623f),BMI088.Get_Temp(),(float)Chassis.Chassis_FSM.Get_Now_Status_Serial()
-            ,BMI088.Get_Roll(),BMI088.Get_Gyro_Y()*57.28623f,BMI088.Get_Gyro_X()*57.28623f);//HACK:不能发送int类型,必须写成 (float)safe_flag。
+            ,BMI088.Get_Roll(),BMI088.Get_Yaw(),BMI088.Get_Gyro_Z()*57.28623f);//HACK:不能发送int类型,必须写成 (float)safe_flag。
 
     }//HACK:对控制周期的影响？
 
@@ -593,6 +593,9 @@ void CLASS_ROBOT::Chassis_Control() {
     Chassis.Set_Chassis_Pitch_dot(BMI088.Get_Gyro_X());
     Chassis.Set_Chassis_Roll(BMI088.Get_Roll());
     Chassis.Set_Chassis_Roll_dot(BMI088.Get_Gyro_Y());
+    Chassis.Set_Chassis_Yaw(BMI088.Get_Yaw());
+    Chassis.Set_Chassis_Yaw_dot(BMI088.Get_Gyro_Z());
+
 
     Chassis.Chassis_State_Update();
     //HACK：状态转移函数及车身状态更新函数

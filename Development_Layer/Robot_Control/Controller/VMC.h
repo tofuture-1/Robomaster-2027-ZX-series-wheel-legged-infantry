@@ -83,10 +83,10 @@ public:
     float theta1 = 0.0f;//需要以传入的是零点为x负轴，逆时针为正的真实杆物理角（补偿后）
     float theta2 = 0.0f ;//零点为x正轴，逆时针为正
     float theta_fine = 0.16802f;//目前串联腿构型的,0.16802f为水平轴到当前电机0点的偏移补偿
-    float theta1_dot = 0.0f;//关节电机角速度
+    float theta1_dot = 0.0f;//关节电机角速度，单位为rad/s，达妙回传值也为rad/s
     float theta2_dot = 0.0f;
 
-    float phi_des_VMC_Mode = 0.0f;//用于VMC控制摆角
+    float phi_des_VMC_Mode = 0.0f;//用于VMC控制摆角，单位为rad
 
 
     //须初始化项//
@@ -116,7 +116,7 @@ public:
     float x_d = 0.0f;
     float y_d = -L_des;
     float L = L_des;//等效腿长——髋关节和轮轴连杆长度
-    float phi = 0.0f;//等效倾角（等效腿与y轴负半轴夹角）
+    float phi = 0.0f;//等效倾角（等效腿与y轴负半轴夹角），后摆（侧面看为顺时针）为负
     //初始化值防止乱飞
 
     //注意这是单条腿的

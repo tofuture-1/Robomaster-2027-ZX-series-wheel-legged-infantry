@@ -10,11 +10,21 @@
 void Class_LQR::LQR_Calculate()
 {
 
-  Math_Constrain(&p_dot_fine, -15.0f,+15.0f);//HACK:底层限制m,传入前还有一层
-  p += (p_dot - p_dot_fine * R_w) * D_t;//注意清0
-  //HACK：此处的符号问题？貌似不需要 p_dot_fine * R_w？
+  Math_Constrain(&p_dot_des, -2.5f,+2.5f);//HACK:底层限制 x m/s，外层传入时也有限制
 
-  //Math_Constrain(&p, -0.30f,+0.30f);//里程计限幅？
+  if (fabsf(tau_w) < 3.4f)          // HACK：饱和时停止积分（简单抗饱和），慢一拍，是否会导致在失控临界边缘控制效果下降？
+  {
+    p += (p_dot - p_dot_des) * D_t;
+  }
+
+
+  // if (fabsf(p_dot_des) < 0.01f)
+  // {
+  //   p = 0.0f;//HACK：杆位回中时一直清0，位置控制就失效了
+  // }
+  //Math_Constrain(&p, -0.80f, 0.80f); //积分限幅
+
+
 
 
   WBR_K_from_L(L_des_VMC, K);
@@ -22,15 +32,15 @@ void Class_LQR::LQR_Calculate()
 
 
   // p =0.0f;
-//TODO：打滑检测
+//TODO：打滑检测，离地检测
 
   //TODO：HACK:注意数据更新的延迟？
-//HACK:之前传入的速度方向错了！！！！！！！！！！！！
+
   //HACK:注意当前phi部分需要转换为世界坐标系？注意转换是否正确
-  // 状态量预处理，K矩阵计算统一使用 *_use 变量
+  // 状态量预处理，K矩阵计算统一使用 *_use 变量，作为输入的LQR状态误差
   p_use = p;
-  p_dot_use = (p_dot - p_dot_fine * R_w);
-  theta_use = (theta - theta_fine);
+  p_dot_use = (p_dot - p_dot_des);
+  theta_use = (theta - theta_fine);//HACK:变量命名优化
   theta_dot_use = theta_dot;
   phi_use = (phi - ( theta - theta_fine) - phi_fine);
   phi_dot_use = (phi_dot - theta_dot);
@@ -39,6 +49,7 @@ void Class_LQR::LQR_Calculate()
   tau_leg = -K[1][0]*p_use - K[1][1]*p_dot_use - K[1][2]*theta_use - K[1][3]*theta_dot_use - K[1][4]*phi_use - K[1][5]*phi_dot_use;
 //状态量单位全部按 SI 单位定义
 
+  //HACK：实际输出上限不一定到3.5
   Math_Constrain(&tau_w,-3.5f,3.5f);
   Math_Constrain(&tau_leg,-30.0f,30.0f);
   //HACK限幅在这里统一做？

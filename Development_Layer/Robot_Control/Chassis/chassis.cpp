@@ -4,7 +4,7 @@
 
 #include "chassis.h"
 
-#define phi_relative_limit 0.52333f //进入自救和LQR常规的相对摆角分界 0.1744f对应10° 0.78498f对应45° 0.52333f对应30°
+
 
 /**
  * @brief TIM定时器中断计算回调函数, 计算周期取决于电机反馈周期
@@ -88,6 +88,7 @@ void Class_Chassis_Motor_DJI_C620::PID_Calculate()//HACK：实际上非PID的输
         }
         case (Motor_DJI_Control_Method_TORQUE)://自实现的定力矩输出
         {
+
             Target_Current = Hub_Torque * torque_constant_reciprocal;
 
             break;
@@ -169,6 +170,7 @@ void Class_Chassis::RTOS_100ms_Alive_Callback()
 
 void Class_Chassis::IDLE_Control()
 {
+    Foot_LQR.Set_wheel_S(0);
     //HACK:优化这部分的实现
     //3508的关断
     Motor_Chassis_Left.Set_Hub_Torque( 0 );//HACK：此处的速度方向分配方式可以优化
@@ -201,6 +203,7 @@ void Class_Chassis::SELF_RESCUE_Control()
 //HACK：相关数据初始化写在状态转移函数中
 
 
+    Foot_LQR.Set_wheel_S(0);
     //先实现腿部的姿态自救
 
     //3508的关断
@@ -214,8 +217,8 @@ void Class_Chassis::SELF_RESCUE_Control()
     // Foot_left_VMC.Set_phi_des_VMC_Mode( Math_Int_To_Float(FS_I6X.Get_Ibus_msg(3),1000,2000,-1.125f,1.125f) );
     // Foot_right_VMC.Set_phi_des_VMC_Mode( Math_Int_To_Float(FS_I6X.Get_Ibus_msg(3),1000,2000,-1.125f,1.125f) );
 
-    Foot_left_VMC.Set_phi_des_VMC_Mode( 0.0f );
-    Foot_right_VMC.Set_phi_des_VMC_Mode( 0.0f );
+    Foot_left_VMC.Set_phi_des_VMC_Mode(0.0f);
+    Foot_right_VMC.Set_phi_des_VMC_Mode(0.0f);//HACK：此项与状态机切换边界需和LQR起摆配合效果会好?
 
 
     M8009p_1.Set_Control_Torque(Foot_right_VMC.Get_Motor_tau1());
@@ -296,13 +299,13 @@ void Class_Chassis::NORMAL_LQR_BALANCE_Control()
 
     Chassis_Hight_des = Math_Int_To_Float(FS_I6X.Get_Ibus_msg(2),1000,2000,0.12f,0.33f);
 
-    if ( fabs(0-Roll)>0.01744f)//HACK：大约1°死区
-    {
+    // if ( fabs(0-Roll)>0.00852f)//大约0.5°死区
+    // {
         Roll_fine = Roll_fine_kp * (0-Roll) - Roll_fine_kd * Roll_dot;//稳定在0度,roll轴的PD补偿
-    }else
-    {
-        Roll_fine = 0.0f;
-    }//死区设置
+    // }else
+    // {
+    //     Roll_fine = 0.0f;
+    // }//死区设置
 
     //HACK：安全限幅
     Chassis_Hight_des_left = Chassis_Hight_des + Roll_fine;
@@ -315,19 +318,32 @@ void Class_Chassis::NORMAL_LQR_BALANCE_Control()
     Foot_LQR.Set_L_des_VMC(Chassis_Hight_des);//HACK：与roll轴控制时的解耦
 
 
+    Yaw_dot_des = Math_Int_To_Float(FS_I6X.Get_Ibus_msg(0),1000,2000,+4.0f,-4.0f);
+    //左转Yaw角度正增长
+
+    Yaw_dot_fine =  Yaw_dot_fine_kp * (Yaw_dot_des - Yaw_dot);//HACK:纯P补偿
+
+Math_Constrain(&Yaw_dot_fine,-1.5f,1.5f);//输出限幅
+    if (fabs(Motor_Chassis_Left.Get_Now_Filter_Omega()) >30.0f || fabs(Motor_Chassis_Right.Get_Now_Filter_Omega()) >30.0f)
+    {
+        Yaw_dot_fine = 0.0f;
+    }//HACK:临时限制
+
+    //后续最好清0
+            Motor_Chassis_Left.Set_Hub_Torque_fine( - (- Yaw_dot_fine) );
+    //HACK：括号外第一个负号表示输出力矩的取反，左右轮转向统一
+            Motor_Chassis_Right.Set_Hub_Torque_fine(  + Yaw_dot_fine );
 
 
-
-            Motor_Chassis_Left.Set_Hub_Torque_fine( - (+ Math_Int_To_Float(FS_I6X.Get_Ibus_msg(0),1000,2000,-1.0f,+1.0f)) );
-            Motor_Chassis_Right.Set_Hub_Torque_fine(  - Math_Int_To_Float(FS_I6X.Get_Ibus_msg(0),1000,2000,-1.0f,+1.0f) );
-            //HACK：实际补偿在Set_Hub_Torque的函数定义中实现了
-
-            Foot_LQR.Set_p_dot_fine(Math_Int_To_Float(FS_I6X.Get_Ibus_msg(1),1000,2000,-15.0f,+15.0f));//HACK:此处输入的是转速，需要转换成轮速m/s
+            Foot_LQR.Set_p_dot_des(Math_Int_To_Float(FS_I6X.Get_Ibus_msg(1),1000,2000,-1.5f,+1.5f));//此处输入线速度速m/s
 
             // //HACK:摩擦前馈？
             // //HACK:速度限制？
-            Motor_Chassis_Left.Set_Hub_Torque( -Foot_LQR.Get_tau_w() * 0.5f  );//HACK：此处的速度方向分配方式可以优化
-            Motor_Chassis_Right.Set_Hub_Torque( Foot_LQR.Get_tau_w() * 0.5f );//HACK:此处的速度补偿在函数定义中实现了
+            Motor_Chassis_Left.Set_Hub_Torque_LQR( -Foot_LQR.Get_tau_w() * 0.5f  );//HACK：此处的速度方向分配方式可以优化
+            Motor_Chassis_Right.Set_Hub_Torque_LQR( Foot_LQR.Get_tau_w() * 0.5f );//HACK:此处的速度补偿在函数定义中实现了
+
+    Motor_Chassis_Left.Set_Hub_Torque(Motor_Chassis_Left.Get_Hub_Torque_LQR() + Motor_Chassis_Left.Get_Hub_Torque_fine());
+    Motor_Chassis_Right.Set_Hub_Torque(Motor_Chassis_Right.Get_Hub_Torque_LQR() + Motor_Chassis_Right.Get_Hub_Torque_fine());
 
             //RTOS_1ms_Calculate_Callback();
             // Motor_Chassis_Left.RTOS_Calculate_Callback_debug();//HACK:滤波器的更新在此，位于 LQR 之后，导致天然晚一个周期？？
@@ -417,14 +433,17 @@ void Class_Chassis::NORMAL_LQR_BALANCE_Control()
 
 void Class_Chassis::JUMPING_Control()
 {
+    Foot_LQR.Set_wheel_S(0);
 
 }
 void Class_Chassis::OFF_GROUND_Control()
 {
+    Foot_LQR.Set_wheel_S(0);
 
 }
 void Class_Chassis::UP_STAIRS_Control()
 {
+    Foot_LQR.Set_wheel_S(0);
 
     if (Foot_left_VMC.Get_phi() >= -0.7f && Foot_right_VMC.Get_phi() >= 0.7f)
     {
@@ -509,7 +528,7 @@ void Class_Chassis::Chassis_State_Update()
     Foot_LQR.Set_phi_dot( (Foot_left_VMC.Get_phi_dot() + Foot_right_VMC.Get_phi_dot() ) * 0.5f ) ;
     Foot_LQR.Set_phi( ( Foot_left_VMC.Get_phi() + Foot_right_VMC.Get_phi() ) *0.5f );//对称处理，状态平均
     //Foot_LQR.Set_wheel_speed( 0.5f * ( Motor_Chassis_Right.Get_Now_Omega() - Motor_Chassis_Left.Get_Now_Omega() ) );
-    Foot_LQR.Set_wheel_speed( 0.5f * ( Motor_Chassis_Right.Get_Now_Filter_Omega() - Motor_Chassis_Left.Get_Now_Filter_Omega() ) );//卡尔曼滤波后的
+    Foot_LQR.Set_wheel_speed( 0.5f * ( Motor_Chassis_Right.Get_Now_Filter_Omega() - Motor_Chassis_Left.Get_Now_Filter_Omega() ) );//卡尔曼滤波后的,车体前进时右轮原始数据为正
     //HACK：3508默认正方向为电机输出轴的逆时针方向
     //DONE：之前传入的速度方向错了导致一直在发散(............?)
     //HACK：注意滤波器的更新在下面的RTOS_Calculate_Callback中，会晚一个周期，TODO：考虑解耦？
