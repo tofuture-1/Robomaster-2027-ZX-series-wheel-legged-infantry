@@ -199,6 +199,7 @@ void VOFA_UART6_Callback(uint8_t *Buffer, uint16_t Length) {
 void BMI088_SPI2_Callback(uint16_t Length) {}
 
 void TIM6_Robot_1ms_Callback() {
+  robot_1ms_tick++;
   robot_1ms_cycle_flag = true;
 
   // 1ms_检测

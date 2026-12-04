@@ -30,6 +30,9 @@ extern volatile bool robot_1ms_cycle_flag;
 extern volatile bool robot_100ms_cycle_flag;
 extern volatile bool robot_1000ms_cycle_flag ;
 
+//TIM6 1ms 控制节拍计数（在 TIM6 中断中自增，作为控制层时基，避免 HAL uwTick 被高优先级中断推后）
+extern volatile uint32_t robot_1ms_tick;
+
 
 
 

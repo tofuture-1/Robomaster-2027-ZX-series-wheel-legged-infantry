@@ -28,6 +28,55 @@ enum Enum_FSM_Chassis
 };//添加新状态记得在初始化中新增
 
 /**
+ * @brief 自救状态下 VMC 参数配置来源
+ * @note 原实现中“起摆”和“超限自救”使用两套不同参数，这里显式区分，避免重构改变整定结果
+ */
+enum Enum_VMC_Rescue_Profile
+{
+    VMC_Rescue_Profile_STARTUP = 0,
+    VMC_Rescue_Profile_SAFETY,
+};
+
+/**
+ * @brief 底盘 1ms 输入快照（采样层）
+ * @note 决策层 FSM_Update 只读取本结构，不直接访问硬件/电机对象；
+ *       有效性与时间戳为后续故障监督预留，本次不改变控制行为
+ */
+struct Struct_Chassis_Input
+{
+    // IMU
+    float Pitch = 0.0f;        // deg
+    float Pitch_dot = 0.0f;    // rad/s
+    float Roll = 0.0f;         // rad
+    float Roll_dot = 0.0f;     // rad/s
+    float Yaw = 0.0f;          // rad
+    float Yaw_dot = 0.0f;      // rad/s
+    bool  IMU_Valid = false;
+    uint32_t IMU_Tick = 0;
+
+    // 遥控器
+    int16_t RC_Ch[8] = {0};
+    bool    RC_Valid = false;
+    uint32_t RC_Tick = 0;
+
+    // 电机反馈
+    float Wheel_Omega_Left = 0.0f;
+    float Wheel_Omega_Right = 0.0f;
+    float Joint_Angle[4] = {0};
+    float Joint_Omega[4] = {0};
+    bool  Wheel_Valid_Left = false;
+    bool  Wheel_Valid_Right = false;
+    bool  Leg_Valid[4] = {false, false, false, false};
+    uint32_t Motor_Tick = 0;
+
+    // 由 VMC/LQR 解算后填充的派生量
+    float Phi_Left = 0.0f;     // rad
+    float Phi_Right = 0.0f;    // rad
+    float Theta_Rad = 0.0f;    // rad
+    float Theta_Deg = 0.0f;    // deg
+};
+
+/**
  * @brief Specialized, 轮毂电机, 加了滤波器
  *
  */
@@ -151,6 +200,10 @@ public:
     void Set_Chassis_Yaw_dot(float yaw_dot){Yaw_dot = - yaw_dot;};//HACK：注意传入时因为Pitch轴倒置，此项需与Yaw角度向符号相反
     void Set_Chassis_Yaw_dot_dot(float yaw_dotdot){Yaw_dot_dot = yaw_dotdot;};
 
+
+    //外部数据传出
+    float Get_Chassis_Yaw_dot_fine(){return Yaw_dot_fine;};
+
     //不同状态下的控制函数
     void IDLE_Control();
     void SELF_RESCUE_Control();
@@ -160,6 +213,12 @@ public:
     void UP_STAIRS_Control();
 
     void Chassis_State_Update();//HACK：临时用于处理FSM状态转移
+
+    //采样层：采集 IMU/遥控器/电机反馈快照
+    void Sample_Inputs();
+
+    //输出层：统一完成 VMC 关节力矩映射与电机回调
+    void Chassis_Output();
 
 
     void RTOS_100ms_Alive_Callback();
@@ -210,6 +269,11 @@ protected:
 
     uint8_t Init_flag = 0;//HACK：用于最初的起摆
 
+    //输入快照与状态机内部状态（本次重构新增，原有 HACK 字段保留）
+    Struct_Chassis_Input Input;
+    Enum_VMC_Rescue_Profile Rescue_Profile = VMC_Rescue_Profile_STARTUP;
+    bool Leg_Output_Enable = false;//腿部电机是否输出，false 时统一发送 Exit
+
 
 
     // 读变量
@@ -235,7 +299,11 @@ protected:
 
 
     // 内部函数
-
+    void FSM_Update();//决策层：只读 Input，唯一修改状态的位置
+    void On_Enter(uint8_t next_status);
+    void On_Exit(uint8_t now_status);
+    void VMC_Init_Rescue(Enum_VMC_Rescue_Profile profile);
+//HACK：是否考虑转移到FSM对于类中？
 
 
 

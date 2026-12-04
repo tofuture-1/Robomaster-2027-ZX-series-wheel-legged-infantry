@@ -4,6 +4,9 @@
 
 #include "chassis.h"
 
+//TIM6 1ms 控制节拍计数（定义在 rbt_class.cpp，在 TIM6 中断中自增）
+extern volatile uint32_t robot_1ms_tick;
+
 
 
 /**
@@ -157,6 +160,259 @@ void Class_Chassis::Init()//HACK：本chassis.cpp貌似跟rbt_class中的chassis
 }
 
 /**
+ * @brief 采样层：采集 IMU、遥控器、电机反馈快照
+ * @note 决策层只读取 Input，不直接访问硬件/电机对象
+ */
+void Class_Chassis::Sample_Inputs()
+{
+    const uint32_t now_tick = robot_1ms_tick;
+
+    //IMU：由 CLASS_ROBOT 通过 Set_Chassis_* 写入成员
+    Input.Pitch = Pitch;
+    Input.Pitch_dot = Pitch_dot;
+    Input.Roll = Roll;
+    Input.Roll_dot = Roll_dot;
+    Input.Yaw = Yaw;
+    Input.Yaw_dot = Yaw_dot;
+    Input.IMU_Valid = isfinite(Pitch) && isfinite(Pitch_dot)
+                   && isfinite(Roll) && isfinite(Roll_dot)
+                   && isfinite(Yaw) && isfinite(Yaw_dot);
+    Input.IMU_Tick = now_tick;
+
+    //遥控器
+    for (int i = 0; i < 8; i++)
+    {
+        Input.RC_Ch[i] = FS_I6X.Get_Ibus_msg(i);
+    }
+    Input.RC_Valid = (FS_I6X.Get_Status() == FS_IA6B_Status_ENABLE);
+    Input.RC_Tick = now_tick;
+
+    //电机反馈
+    Input.Wheel_Omega_Left = Motor_Chassis_Left.Get_Now_Filter_Omega();
+    Input.Wheel_Omega_Right = Motor_Chassis_Right.Get_Now_Filter_Omega();
+    Input.Wheel_Valid_Left = (Motor_Chassis_Left.Get_Status() == Motor_DJI_Status_ENABLE);
+    Input.Wheel_Valid_Right = (Motor_Chassis_Right.Get_Status() == Motor_DJI_Status_ENABLE);
+
+    Input.Joint_Angle[0] = M8009p_1.Get_Now_Angle();
+    Input.Joint_Angle[1] = M8009p_2.Get_Now_Angle();
+    Input.Joint_Angle[2] = M8009p_3.Get_Now_Angle();
+    Input.Joint_Angle[3] = M8009p_4.Get_Now_Angle();
+
+    Input.Joint_Omega[0] = M8009p_1.Get_Now_Omega();
+    Input.Joint_Omega[1] = M8009p_2.Get_Now_Omega();
+    Input.Joint_Omega[2] = M8009p_3.Get_Now_Omega();
+    Input.Joint_Omega[3] = M8009p_4.Get_Now_Omega();
+
+    Input.Leg_Valid[0] = (M8009p_1.Get_Status() == Motor_DM_Status_ENABLE);
+    Input.Leg_Valid[1] = (M8009p_2.Get_Status() == Motor_DM_Status_ENABLE);
+    Input.Leg_Valid[2] = (M8009p_3.Get_Status() == Motor_DM_Status_ENABLE);
+    Input.Leg_Valid[3] = (M8009p_4.Get_Status() == Motor_DM_Status_ENABLE);
+    Input.Motor_Tick = now_tick;
+}
+
+/**
+ * @brief 决策层：根据输入快照决定状态
+ * @note 本函数是唯一调用 Chassis_FSM.Set_Status 的位置
+ */
+void Class_Chassis::FSM_Update()
+{
+    const uint8_t now = Chassis_FSM.Get_Now_Status_Serial();
+    uint8_t next = now;
+
+    const bool master = (Input.RC_Ch[6] >= 1751);//HACK：原 ch6 使能开关
+    const bool balance_enable = (Input.RC_Ch[5] >= 1751);//HACK：原 ch5 平衡/腿长开关
+
+    //HACK：临时debug用，超出LQR可控范围检测（暂时先检测腿部摆角与俯仰角）
+    const bool phi_ok = (fabsf(Input.Phi_Left) < phi_relative_limit) &&
+                        (fabsf(Input.Phi_Right) < phi_relative_limit);
+    const bool theta_ok = (fabsf(Input.Theta_Deg) <= 15.0f);
+    const bool safe = phi_ok && theta_ok;
+
+    if (!master)
+    {
+        Init_flag = 0;
+        next = Chassis_STATE_IDLE;
+    }
+    else if (Init_flag == 0)
+    {
+        //HACK：初始化时不论角度先归位，暂时解决上述死区问题
+        next = Chassis_STATE_SELF_RESCUE;
+        Rescue_Profile = VMC_Rescue_Profile_STARTUP;
+
+        if (fabsf(Input.Phi_Left) < 0.17444f && fabsf(Input.Phi_Right) < 0.17444f)
+        {
+            Init_flag = 1;//可随state_chage_flag一起清0
+        }
+    }
+    else
+    {
+        switch (now)
+        {
+        case (Chassis_STATE_IDLE):
+            {
+                if (balance_enable && safe)
+                {
+                    next = Chassis_STATE_NORMAL_LQR_BALANCE;
+                }
+                else if (!safe)
+                {
+                    next = Chassis_STATE_SELF_RESCUE;
+                    Rescue_Profile = VMC_Rescue_Profile_SAFETY;
+                }
+
+                break;
+            }
+        case (Chassis_STATE_SELF_RESCUE):
+            {
+                if (balance_enable && safe)
+                {
+                    next = Chassis_STATE_NORMAL_LQR_BALANCE;
+                }
+
+                break;
+            }
+        case (Chassis_STATE_NORMAL_LQR_BALANCE):
+            {
+                if (!balance_enable)
+                {
+                    next = Chassis_STATE_IDLE;//HACK：修复 ch5 只能进不能出的单向门
+                }
+                else if (!safe)
+                {
+                    next = Chassis_STATE_SELF_RESCUE;//进入自救，自带对3508的关断
+                    Rescue_Profile = VMC_Rescue_Profile_SAFETY;
+                }
+
+                break;
+            }
+        case (Chassis_STATE_UP_STAIRS):
+            {
+                //HACK:原逻辑写在 UP_STAIRS_Control 中，这里集中到决策层
+                if (!(Input.Phi_Left >= -0.7f && Input.Phi_Right >= 0.7f)
+                    && Chassis_FSM.Status[now].Count_Time > 2000)
+                {
+                    next = Chassis_STATE_NORMAL_LQR_BALANCE;
+                }
+
+                break;
+            }
+        case (Chassis_STATE_JUMPING):
+        case (Chassis_STATE_OFF_GROUND):
+        default:
+            {
+                break;
+            }
+        }
+    }
+
+    if (next != now)
+    {
+        On_Exit(now);
+        Chassis_FSM.Set_Status(next);
+        On_Enter(next);
+    }
+}
+
+/**
+ * @brief 状态退出钩子：统一清空输出通道，避免下一状态继承残余力矩
+ */
+void Class_Chassis::On_Exit(uint8_t now_status)
+{
+    (void)now_status;
+
+    Motor_Chassis_Left.Set_Hub_Torque(0.0f);
+    Motor_Chassis_Left.Set_Hub_Torque_LQR(0.0f);
+    Motor_Chassis_Left.Set_Hub_Torque_fine(0.0f);
+    Motor_Chassis_Right.Set_Hub_Torque(0.0f);
+    Motor_Chassis_Right.Set_Hub_Torque_LQR(0.0f);
+    Motor_Chassis_Right.Set_Hub_Torque_fine(0.0f);
+
+    Foot_left_VMC.Set_leg_swing_torque_LQR(0.0f);
+    Foot_right_VMC.Set_leg_swing_torque_LQR(0.0f);
+
+    Leg_Output_Enable = false;
+}
+
+/**
+ * @brief 状态进入钩子：集中完成该状态特有的参数/通道初始化
+ */
+void Class_Chassis::On_Enter(uint8_t next_status)
+{
+    switch (next_status)
+    {
+    case (Chassis_STATE_NORMAL_LQR_BALANCE):
+        {
+            //HACK：重置参数；离开自救时 VMC 仍处于 VMC_Mode，必须恢复 LQR_Mode
+            Foot_right_VMC.Init();
+            Foot_left_VMC.Init();
+
+            //TODO:如何更好的清空转换状态前的数据？
+            Foot_LQR.Set_wheel_S(0.0f);//清位置积分
+            Foot_LQR.Set_p_dot_des(0.0f);//清目标速度，避免首拍使用旧目标
+
+            Motor_Chassis_Left.Set_Hub_Torque_LQR(0.0f);
+            Motor_Chassis_Left.Set_Hub_Torque_fine(0.0f);
+            Motor_Chassis_Right.Set_Hub_Torque_LQR(0.0f);
+            Motor_Chassis_Right.Set_Hub_Torque_fine(0.0f);
+
+            break;
+        }
+    case (Chassis_STATE_SELF_RESCUE):
+        {
+            //HACK:相关参数初始化
+            Foot_left_VMC.Set_leg_swing_torque_LQR(0.0f);
+            Foot_right_VMC.Set_leg_swing_torque_LQR(0.0f);
+            Motor_Chassis_Left.Set_Hub_Torque_LQR(0.0f);
+            Motor_Chassis_Left.Set_Hub_Torque_fine(0.0f);
+            Motor_Chassis_Right.Set_Hub_Torque_LQR(0.0f);
+            Motor_Chassis_Right.Set_Hub_Torque_fine(0.0f);
+            VMC_Init_Rescue(Rescue_Profile);
+
+            break;
+        }
+    case (Chassis_STATE_IDLE):
+    case (Chassis_STATE_JUMPING):
+    case (Chassis_STATE_OFF_GROUND):
+    case (Chassis_STATE_UP_STAIRS):
+        {
+            //HACK：非 LQR 状态统一清空通道
+            Foot_left_VMC.Set_leg_swing_torque_LQR(0.0f);
+            Foot_right_VMC.Set_leg_swing_torque_LQR(0.0f);
+            Motor_Chassis_Left.Set_Hub_Torque(0.0f);
+            Motor_Chassis_Left.Set_Hub_Torque_LQR(0.0f);
+            Motor_Chassis_Left.Set_Hub_Torque_fine(0.0f);
+            Motor_Chassis_Right.Set_Hub_Torque(0.0f);
+            Motor_Chassis_Right.Set_Hub_Torque_LQR(0.0f);
+            Motor_Chassis_Right.Set_Hub_Torque_fine(0.0f);
+
+            break;
+        }
+    default:
+        {
+            break;
+        }
+    }
+}
+
+/**
+ * @brief 自救 VMC 参数初始化
+ * @note 保留原实现中起摆/超限自救的两套参数
+ */
+void Class_Chassis::VMC_Init_Rescue(Enum_VMC_Rescue_Profile profile)
+{
+    if (profile == VMC_Rescue_Profile_STARTUP)
+    {
+        Foot_right_VMC.Init(0.12f,130.0f,30.0f,-16.0f,10.0f,2.0f,VMC_Mode,25.15f,3.15f);
+        Foot_left_VMC.Init(0.12f,130.0f,30.0f,-16.0f,10.0f,2.0f,VMC_Mode,25.15f,3.15f);
+    }
+    else
+    {
+        Foot_right_VMC.Init(0.12f,130.0f,30.0f,-23.0f,10.0f,2.0f,VMC_Mode,15.15f,2.15f);
+        Foot_left_VMC.Init(0.12f,130.0f,30.0f,-23.0f,10.0f,2.0f,VMC_Mode,15.15f,2.15f);
+    }
+}
+
+/**
  * @brief TIM定时器中断定期检测电机是否存活
  *
  */
@@ -176,8 +432,9 @@ void Class_Chassis::IDLE_Control()
     Motor_Chassis_Left.Set_Hub_Torque( 0 );//HACK：此处的速度方向分配方式可以优化
     Motor_Chassis_Right.Set_Hub_Torque( 0);
 
-    Motor_Chassis_Left.RTOS_Calculate_Callback();//HACK:滤波器的更新在此，位于 LQR 之后，导致天然晚一个周期？？
-    Motor_Chassis_Right.RTOS_Calculate_Callback();//HACK：debug用，后续封装进入RTOS_1ms_Calculate_Callback()
+    //HACK:滤波器的更新在此，位于 LQR 之后，导致天然晚一个周期？？
+    //HACK：debug用，后续封装进入RTOS_1ms_Calculate_Callback()
+    //注：电机回调已统一移至 Chassis_Output()
 
 
     //8009p的关断
@@ -186,17 +443,8 @@ void Class_Chassis::IDLE_Control()
     Foot_left_VMC.Set_leg_swing_torque_LQR( 0 );
     Foot_right_VMC.Set_leg_swing_torque_LQR( 0 );
 
-    M8009p_1.Set_Control_Torque(0);
-    M8009p_2.Set_Control_Torque(0);
-
-    M8009p_3.Set_Control_Torque( 0);
-    M8009p_4.Set_Control_Torque( 0);
-
-
-    M8009p_1.CAN_Send_Exit();
-    M8009p_2.CAN_Send_Exit();
-    M8009p_3.CAN_Send_Exit();
-    M8009p_4.CAN_Send_Exit();
+    //注：8009p 的 0 力矩与 Exit 已统一由 Chassis_Output() 处理
+    Leg_Output_Enable = false;
 }
 void Class_Chassis::SELF_RESCUE_Control()
 {
@@ -210,8 +458,9 @@ void Class_Chassis::SELF_RESCUE_Control()
     Motor_Chassis_Left.Set_Hub_Torque( 0 );//HACK：此处的速度方向分配方式可以优化
     Motor_Chassis_Right.Set_Hub_Torque( 0);
 
-    Motor_Chassis_Left.RTOS_Calculate_Callback();//HACK:滤波器的更新在此，位于 LQR 之后，导致天然晚一个周期？？
-    Motor_Chassis_Right.RTOS_Calculate_Callback();//HACK：debug用，后续封装进入RTOS_1ms_Calculate_Callback()
+    //HACK:滤波器的更新在此，位于 LQR 之后，导致天然晚一个周期？？
+    //HACK：debug用，后续封装进入RTOS_1ms_Calculate_Callback()
+    //注：电机回调已统一移至 Chassis_Output()
 
     //测试用
     // Foot_left_VMC.Set_phi_des_VMC_Mode( Math_Int_To_Float(FS_I6X.Get_Ibus_msg(3),1000,2000,-1.125f,1.125f) );
@@ -221,19 +470,8 @@ void Class_Chassis::SELF_RESCUE_Control()
     Foot_right_VMC.Set_phi_des_VMC_Mode(0.0f);//HACK：此项与状态机切换边界需和LQR起摆配合效果会好?
 
 
-    M8009p_1.Set_Control_Torque(Foot_right_VMC.Get_Motor_tau1());
-    M8009p_2.Set_Control_Torque(Foot_right_VMC.Get_Motor_tau2());
-
-    M8009p_3.Set_Control_Torque( - Foot_left_VMC.Get_Motor_tau1());
-    M8009p_4.Set_Control_Torque( - Foot_left_VMC.Get_Motor_tau2());
-
-
-
-    M8009p_1.RTOS_Send_Callback();
-    M8009p_2.RTOS_Send_Callback();
-
-    M8009p_3.RTOS_Send_Callback();
-    M8009p_4.RTOS_Send_Callback();
+    //注：关节力矩映射与 8009p 发送已统一由 Chassis_Output() 处理
+    Leg_Output_Enable = true;
 
 
 
@@ -348,8 +586,7 @@ Math_Constrain(&Yaw_dot_fine,-4.0f,4.0f);//输出限幅
             //RTOS_1ms_Calculate_Callback();
             // Motor_Chassis_Left.RTOS_Calculate_Callback_debug();//HACK:滤波器的更新在此，位于 LQR 之后，导致天然晚一个周期？？
             // Motor_Chassis_Right.RTOS_Calculate_Callback_debug();//HACK：debug用，后续封装进入RTOS_1ms_Calculate_Callback()
-            Motor_Chassis_Left.RTOS_Calculate_Callback();//HACK:滤波器的更新在此，位于 LQR 之后，导致天然晚一个周期？？
-            Motor_Chassis_Right.RTOS_Calculate_Callback();//HACK：debug用，后续封装进入RTOS_1ms_Calculate_Callback()
+            //注：滤波/电机回调已统一移至 Chassis_Output()
 
         // }else
         // {
@@ -378,13 +615,7 @@ Math_Constrain(&Yaw_dot_fine,-4.0f,4.0f);//输出限幅
 
 
 
-        M8009p_1.Set_Control_Torque(Foot_right_VMC.Get_Motor_tau1());
-        M8009p_2.Set_Control_Torque(Foot_right_VMC.Get_Motor_tau2());
-
-        M8009p_3.Set_Control_Torque( - Foot_left_VMC.Get_Motor_tau1());
-        M8009p_4.Set_Control_Torque( - Foot_left_VMC.Get_Motor_tau2());
-
-
+        //注：关节力矩映射已统一由 Chassis_Output() 处理
 
         // M8009p_1.RTOS_Send_Callback_debug();
         // M8009p_2.RTOS_Send_Callback_debug();//TODO：为什么直接调用类原版的Callback函数一样会触发通信丢失错误(超时）,Enable里的output被禁用的话就会导致单片机获得的电机状态是enable但实际已经丢失通信？
@@ -394,12 +625,10 @@ Math_Constrain(&Yaw_dot_fine,-4.0f,4.0f);//输出限幅
         //DONE：2610161321：VMC的解算基本跑通
 
 
-        M8009p_1.RTOS_Send_Callback();
-        M8009p_2.RTOS_Send_Callback();
         //TODO::达妙电机的回传数据似乎在上位机中不失能也可以收到，但为何这里不行？
-        M8009p_3.RTOS_Send_Callback();
-        M8009p_4.RTOS_Send_Callback();
+        //注：8009p 发送已统一由 Chassis_Output() 处理
         //DONE：2610161321：VMC的解算基本跑通
+        Leg_Output_Enable = true;
     // }else
     // {
     //     Foot_LQR.Set_wheel_S(0);//HACK：临时用于清0里程计
@@ -435,11 +664,19 @@ void Class_Chassis::JUMPING_Control()
 {
     Foot_LQR.Set_wheel_S(0);
 
+    //HACK：死状态也显式清输出，避免 CAN 继续发送旧力矩
+    Motor_Chassis_Left.Set_Hub_Torque(0);
+    Motor_Chassis_Right.Set_Hub_Torque(0);
+    Leg_Output_Enable = false;
 }
 void Class_Chassis::OFF_GROUND_Control()
 {
     Foot_LQR.Set_wheel_S(0);
 
+    //HACK：死状态也显式清输出，避免 CAN 继续发送旧力矩
+    Motor_Chassis_Left.Set_Hub_Torque(0);
+    Motor_Chassis_Right.Set_Hub_Torque(0);
+    Leg_Output_Enable = false;
 }
 void Class_Chassis::UP_STAIRS_Control()
 {
@@ -455,12 +692,7 @@ void Class_Chassis::UP_STAIRS_Control()
         Foot_left_VMC.Set_phi_des_VMC_Mode(0.0f);
         Foot_right_VMC.Set_phi_des_VMC_Mode(0.0f);
 
-        if (Chassis_FSM.Status[Chassis_FSM.Get_Now_Status_Serial()].Count_Time > 2000)
-        {
-            Foot_right_VMC.Init();
-            Foot_left_VMC.Init();//HACK：重置参数
-            Chassis_FSM.Set_Status(Chassis_STATE_NORMAL_LQR_BALANCE);//HACK:优化调用逻辑
-        }
+        //HACK：上台阶退出条件（Count_Time > 2000 后回到 NORMAL）已集中到 FSM_Update()
     }
 
 
@@ -469,24 +701,10 @@ void Class_Chassis::UP_STAIRS_Control()
     Motor_Chassis_Left.Set_Hub_Torque( 0 );//HACK：此处的速度方向分配方式可以优化
     Motor_Chassis_Right.Set_Hub_Torque( 0);
 
-    Motor_Chassis_Left.RTOS_Calculate_Callback();//HACK:滤波器的更新在此，位于 LQR 之后，导致天然晚一个周期？？
-    Motor_Chassis_Right.RTOS_Calculate_Callback();//HACK：debug用，后续封装进入RTOS_1ms_Calculate_Callback()
-
-
-
-    M8009p_1.Set_Control_Torque(Foot_right_VMC.Get_Motor_tau1());
-    M8009p_2.Set_Control_Torque(Foot_right_VMC.Get_Motor_tau2());
-
-    M8009p_3.Set_Control_Torque( - Foot_left_VMC.Get_Motor_tau1());
-    M8009p_4.Set_Control_Torque( - Foot_left_VMC.Get_Motor_tau2());
-
-
-
-    M8009p_1.RTOS_Send_Callback();
-    M8009p_2.RTOS_Send_Callback();
-
-    M8009p_3.RTOS_Send_Callback();
-    M8009p_4.RTOS_Send_Callback();
+    //HACK:滤波器的更新在此，位于 LQR 之后，导致天然晚一个周期？？
+    //HACK：debug用，后续封装进入RTOS_1ms_Calculate_Callback()
+    //注：电机回调/8009p 发送已统一移至 Chassis_Output()
+    Leg_Output_Enable = true;
 
 
 }
@@ -535,11 +753,15 @@ void Class_Chassis::Chassis_State_Update()
     //HACK：此处的速度方向分配方式可以优化
 
 
-    Foot_LQR.LQR_Calculate();
+    //注：LQR 计算移至状态转移之后，确保 On_Enter 重置的目标速度在接管首拍生效
+    //注：VMC 关节力矩映射已统一移至 Chassis_Output()，确保在控制层写入 L_des/leg_swing_torque_LQR 之后计算
 
 
-    Foot_left_VMC.VMC_Motor_tau_map();
-    Foot_right_VMC.VMC_Motor_tau_map();//计算实际力矩输出
+    //填充决策层输入快照的派生量
+    Input.Phi_Left = Foot_left_VMC.Get_phi();
+    Input.Phi_Right = Foot_right_VMC.Get_phi();
+    Input.Theta_Rad = Foot_LQR.Get_theta();
+    Input.Theta_Deg = Input.Theta_Rad * 57.28623f;
 
 
     /*以上为数据更新及计算*///HACK:解耦
@@ -550,56 +772,19 @@ void Class_Chassis::Chassis_State_Update()
 
     /*以下为状态转移函数*/
 
-    Chassis_FSM.RTOS_Calculate_Callback();//原状态转移函数应在处
+    Chassis_FSM.RTOS_Calculate_Callback();//原状态转移函数应在处，HACK：现在暂时用于状态进入后的时间计时，实际状态转移在FSM_Updata
 
 //HACK:目前的断控需要与FS_I6X 的失控保护配合
 
-    //自动检测部分
+    //HACK：状态转移已集中到 FSM_Update()（唯一 Set_Status 入口）。
+    //      原安全/起摆/人控分支按其语义拆分到决策层 switch：
+    //      - 超限检测：|phi|>phi_relative_limit 或 |theta|>15°
+    //      - 起摆：Init_flag==0 时先进入 SELF_RESCUE 归位
+    //      - 人控：ch6 为总使能，ch5 为平衡/腿长使能
+    FSM_Update();
 
-
-
-
-    //HACK：临时debug用，超出LQR可控范围检测（暂时先检测腿部摆角）
-    if ( fabs(Foot_left_VMC.Get_phi()) > phi_relative_limit || fabs(Foot_right_VMC.Get_phi()) > phi_relative_limit || fabs(Foot_LQR.Get_theta()*57.28623f) > 15.0f )//HACK：相对摆角偏离0位超过x rad时进入，注意不要留出死区|| (fabs(Pitch-180.0f)>25.0f)
-    {
-        if (Chassis_FSM.Get_Now_Status_Serial() != Chassis_STATE_IDLE && state_change_flag != 1
-            && (fabs(Foot_left_VMC.Get_phi()) > 0.98498f || fabs(Foot_right_VMC.Get_phi()) > 0.98498f ))//超出角度限制且不启动自动切换状态机state_change_flag == 1时，恒进入
-        {
-            Chassis_FSM.Set_Status(Chassis_STATE_IDLE);
-        }else if (Chassis_FSM.Get_Now_Status_Serial() != Chassis_STATE_SELF_RESCUE && state_change_flag == 1)
-        {
-            // //HACK:需要先清空一下所有状态
-            // IDLE_Control();//HACK:解耦
-
-            Chassis_FSM.Set_Status(Chassis_STATE_SELF_RESCUE);//进入自救，自带对3508的关断
-
-            //HACK:相关参数初始化
-            Foot_right_VMC.Init(0.12f,130.0f,30.0f,-23.0f,10.0f,2.0f,VMC_Mode,15.15f,2.15f);
-            Foot_left_VMC.Init(0.12f,130.0f,30.0f,-23.0f,10.0f,2.0f,VMC_Mode,15.15f,2.15f);
-
-        }
-    }else if (Chassis_FSM.Get_Now_Status_Serial() != Chassis_STATE_NORMAL_LQR_BALANCE && Chassis_FSM.Get_Now_Status_Serial() != Chassis_STATE_UP_STAIRS &&
-            fabs(Foot_left_VMC.Get_phi()) < phi_relative_limit && fabs(Foot_right_VMC.Get_phi()) < phi_relative_limit)//0.52333对应30° 0.1744444对应10° 0.78498f对应45°
-        {//HACK:实际在未起摆时疑似超过0.44fLQR就无法正常接管，会一直往一个方向冲
-
-            if (state_change_flag == 1 && FS_I6X.Get_Ibus_msg(5) >= 1751)//HACK：优化FS_I6X对外的拨杆读取函数
-            {
-                Foot_right_VMC.Init();
-                Foot_left_VMC.Init();//HACK：重置参数
-
-                //TODO:如何更好的清空转换状态前的数据？
-
-                Chassis_FSM.Set_Status(Chassis_STATE_NORMAL_LQR_BALANCE);
-            }else//XXX：小于限幅摆角后就不会再进来了
-            {
-                if (Chassis_FSM.Get_Now_Status_Serial() != Chassis_STATE_IDLE || state_change_flag != 1)
-                {
-
-                    Chassis_FSM.Set_Status(Chassis_STATE_IDLE);
-                }
-            }
-
-        }
+    //状态转移完成后计算 LQR，确保 On_Enter 中重置的 p/p_dot_des 生效
+    Foot_LQR.LQR_Calculate();
 
 
     // //HACK:优化状态机转移逻辑
@@ -615,39 +800,6 @@ void Class_Chassis::Chassis_State_Update()
     //     Foot_right_VMC.Init(0.13f,130.0f,30.0f,-33.0f,10.0f,2.0f,VMC_Mode,25.15f,2.15f);
     //     Foot_left_VMC.Init(0.13f,130.0f,30.0f,-33.0f,10.0f,2.0f,VMC_Mode,25.15f,2.15f);
     // }//上台阶状态机
-
-
-
-
-    if (Init_flag == 0  && state_change_flag == 1)
-    {
-
-
-        Chassis_FSM.Set_Status(Chassis_STATE_SELF_RESCUE);//进入自救
-        //HACK:相关参数初始化
-        Foot_right_VMC.Init(0.12f,130.0f,30.0f,-16.0f,10.0f,2.0f,VMC_Mode,25.15f,3.15f);
-        Foot_left_VMC.Init(0.12f,130.0f,30.0f,-16.0f,10.0f,2.0f,VMC_Mode,25.15f,3.15f);
-
-        if (fabs(Foot_left_VMC.Get_phi()) < 0.17444f && fabs(Foot_right_VMC.Get_phi()) < 0.17444f)
-        {
-            Init_flag = 1;//可随state_chage_flag一起清0
-        }
-    }//HACK：初始化时不论角度先归位，暂时解决上述死区问题
-
-
-
-
-    //人控部分
-    if (FS_I6X.Get_Ibus_msg(6) >= 1751)//HACK：注意与上部是否冲突
-    {
-        state_change_flag =1;//HACK:临时用
-        //启用状态机自动切换控制
-    }else
-    {
-        Init_flag = 0;
-        state_change_flag = 0;
-        Chassis_FSM.Set_Status(Chassis_STATE_IDLE);
-    }
 }
 
 
@@ -667,6 +819,49 @@ void Class_Chassis::RTOS_1ms_Calculate_Callback()//此为最终的函数外调�
 //此为最终的函数内部调用,HACK:本函数目前未使用，直接在其他函数中调用了下面的函数
     Motor_Chassis_Left.RTOS_Calculate_Callback();//轮毂电机
     Motor_Chassis_Right.RTOS_Calculate_Callback();
+}
+/**
+ * @brief 输出层：统一完成 VMC 关节力矩映射与所有电机回调
+ * @note 本次只做结构整合，不新增限幅/斜坡/混控/失联门控
+ */
+void Class_Chassis::Chassis_Output()
+{
+    //先将虚拟腿指令映射为关节力矩（必须在控制层写入 L_des/leg_swing_torque_LQR 之后）
+    Foot_left_VMC.VMC_Motor_tau_map();
+    Foot_right_VMC.VMC_Motor_tau_map();//计算实际力矩输出
+
+    //轮毂电机：滤波器更新与电流输出
+    Motor_Chassis_Left.RTOS_Calculate_Callback();//HACK:滤波器的更新在此，位于 LQR 之后，导致天然晚一个周期？？
+    Motor_Chassis_Right.RTOS_Calculate_Callback();//HACK：debug用，后续封装进入RTOS_1ms_Calculate_Callback()
+
+    if (Leg_Output_Enable)
+    {
+        M8009p_1.Set_Control_Torque(Foot_right_VMC.Get_Motor_tau1());
+        M8009p_2.Set_Control_Torque(Foot_right_VMC.Get_Motor_tau2());
+
+        M8009p_3.Set_Control_Torque( - Foot_left_VMC.Get_Motor_tau1());
+        M8009p_4.Set_Control_Torque( - Foot_left_VMC.Get_Motor_tau2());
+
+        M8009p_1.RTOS_Send_Callback();
+        M8009p_2.RTOS_Send_Callback();
+        //TODO::达妙电机的回传数据似乎在上位机中不失能也可以收到，但为何这里不行？
+        M8009p_3.RTOS_Send_Callback();
+        M8009p_4.RTOS_Send_Callback();
+        //DONE：2610161321：VMC的解算基本跑通
+    }
+    else
+    {
+        M8009p_1.Set_Control_Torque(0);
+        M8009p_2.Set_Control_Torque(0);
+
+        M8009p_3.Set_Control_Torque( 0);
+        M8009p_4.Set_Control_Torque( 0);
+
+        M8009p_1.CAN_Send_Exit();
+        M8009p_2.CAN_Send_Exit();
+        M8009p_3.CAN_Send_Exit();
+        M8009p_4.CAN_Send_Exit();
+    }
 }
 void Class_Chassis::Output()//HACK:功能与原有Callback中的output混淆？
 {
