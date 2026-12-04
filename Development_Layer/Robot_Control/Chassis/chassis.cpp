@@ -561,11 +561,8 @@ void Class_Chassis::NORMAL_LQR_BALANCE_Control()
 
     Yaw_dot_fine =  Yaw_dot_fine_kp * (Yaw_dot_des - Yaw_dot);//HACK:纯P补偿
 
-Math_Constrain(&Yaw_dot_fine,-4.0f,4.0f);//输出限幅
-    if (fabs(Motor_Chassis_Left.Get_Now_Filter_Omega()) >30.0f || fabs(Motor_Chassis_Right.Get_Now_Filter_Omega()) >30.0f)
-    {
-        Yaw_dot_fine = 0.0f;
-    }//HACK:临时限制
+Math_Constrain(&Yaw_dot_fine,-3.0f,3.0f);//输出限幅
+
 
     //后续最好清0
             Motor_Chassis_Left.Set_Hub_Torque_fine( - (- Yaw_dot_fine) );

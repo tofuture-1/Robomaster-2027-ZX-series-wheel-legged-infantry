@@ -251,7 +251,7 @@ protected:
     float Yaw_des = 0.0f;
     float Yaw_dot_des = 0.0f;
     float Yaw_dot_fine = 0.0f;
-    float Yaw_dot_fine_kp = 1.0f;//Yaw轴补偿的P项
+    float Yaw_dot_fine_kp = 0.8f;//Yaw轴补偿的P项
     float Yaw_dot_fine_kd = 0.15f;//Yaw轴补偿的D项，HACK：但是目前获取不到角加速度
 
 //外部读取的数据HACK:是否可以再优化逻辑?
